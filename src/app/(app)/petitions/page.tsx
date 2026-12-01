@@ -5,10 +5,12 @@ import { MiniStat } from "@/components/widgets";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
+import { AttachmentPicker, fileToDoc } from "@/components/documents";
 import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Select, Table, Tabs, Td, Th } from "@/components/ui";
 import { PETITION_STATUS } from "@/lib/catalog";
 import { fdate } from "@/lib/format";
 import { useScope } from "@/lib/hooks";
+import { MAX_BYTES } from "@/lib/documents";
 import { can, isHQ } from "@/lib/rbac";
 import { useMe, useStaffMap, useStore, useToday, useZoneMap } from "@/lib/store";
 import type { Petition } from "@/lib/types";
@@ -115,6 +117,8 @@ function NewPetition({ open, onClose }: { open: boolean; onClose: () => void }) 
   const create = useStore((s) => s.createPetition);
   const router = useRouter();
   const [f, setF] = useState({ petitioner: "", against: "", subject: "", location: "", zoneId: me.zoneId ?? zones[0]?.id, fee: 10000 });
+  const [files, setFiles] = useState<File[]>([]);
+  const tooBig = files.some((x) => x.size > MAX_BYTES);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   return (
     <Modal open={open} onClose={onClose} title="Register petition">
@@ -139,6 +143,7 @@ function NewPetition({ open, onClose }: { open: boolean; onClose: () => void }) 
             <Input type="number" value={f.fee} onChange={(e) => set("fee", Number(e.target.value))} />
           </Field>
         </div>
+        <AttachmentPicker files={files} onChange={setFiles} hint="Petition letter, photos, survey plan" />
       </div>
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>
@@ -146,9 +151,10 @@ function NewPetition({ open, onClose }: { open: boolean; onClose: () => void }) 
         </Button>
         <Button
           variant="primary"
-          disabled={!f.petitioner.trim() || !f.subject.trim()}
+          disabled={!f.petitioner.trim() || !f.subject.trim() || tooBig}
           onClick={() => {
-            const id = create({ zoneId: f.zoneId!, petitioner: f.petitioner, against: f.against || "Unknown", subject: f.subject, location: f.location, fee: f.fee || undefined });
+            const id = create({ zoneId: f.zoneId!, petitioner: f.petitioner, against: f.against || "Unknown", subject: f.subject, location: f.location, fee: f.fee || undefined, documents: files.map((x) => fileToDoc(x, "other")) });
+            setFiles([]);
             onClose();
             router.push(`/petitions/${id}`);
           }}

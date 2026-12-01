@@ -61,4 +61,5 @@ How the code is organised:
 
 - **Zone geography:** zone boundaries are unions of real LGA boundaries, but the grouping of LGAs into zones is illustrative. Replace it with OGPDPA's official zone list and re-run `scripts/build-map.mjs`.
 - **Fees:** fee rates, the meaning of the registration-number series letter (A–D) and the due dates are placeholders. They're listed as open questions in REQUIREMENTS.md §10.
+- **Documents:** application documents, case evidence and petition attachments are mocked. Only file metadata is saved. A file uploaded in this session can be previewed until the page reloads; seeded records show a placeholder page. Required document rules (structural drawings for 2+ floors, EIA for special uses, previous approval for renovation/re-validation) are in `src/lib/documents.ts`.
 - **Personal data:** all names, phone numbers and addresses in the dataset are fictional.

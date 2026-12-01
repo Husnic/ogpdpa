@@ -3,10 +3,12 @@
 import { ArrowLeft, CheckCircle2, Clock3, Printer } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
+import { DocumentsCard } from "@/components/documents";
 import { Forbidden } from "@/components/guard";
 import { Badge, Button, Card, CardHeader, Empty, Field, Input, KeyValue, Modal, PageHeader, Select, Textarea } from "@/components/ui";
+import { missingRequired } from "@/lib/documents";
 import { FEE_HEADS, STATUS_META, findUseGroup } from "@/lib/catalog";
 import { defaultFees, lineTotal } from "@/lib/fees";
 import { cx, fdate, fdt, naira } from "@/lib/format";
@@ -19,7 +21,8 @@ export default function ApplicationDetail() {
   const { id } = useParams<{ id: string }>();
   const me = useMe()!;
   const app = useStore((s) => s.applications.find((a) => a.id === id));
-  const payments = useStore((s) => s.payments.filter((p) => p.refId === id));
+  const allPayments = useStore((s) => s.payments);
+  const payments = useMemo(() => allPayments.filter((p) => p.refId === id), [allPayments, id]);
   const zones = useZoneMap();
   const staff = useStaffMap();
   const today = useToday();
@@ -57,6 +60,8 @@ export default function ApplicationDetail() {
       <div className="grid gap-5 xl:grid-cols-12">
         <div className="space-y-5 xl:col-span-8">
           <Actions app={app} />
+
+          <DocumentsCard app={app} />
 
           <Card>
             <CardHeader title="Assessment & fees" sub={app.assessment ? `Assessed ${fdt(app.assessment.assessedAt)} · valid until ${fdate(app.assessment.expiresAt)}` : "Not yet assessed"} />
@@ -167,13 +172,18 @@ function Actions({ app }: { app: Application }) {
   const [noteFor, setNoteFor] = useState<null | "pended" | "disapproved">(null);
   const [note, setNote] = useState("");
   const [channel, setChannel] = useState<Payment["channel"]>("remita");
+  const missing = missingRequired(app);
   const lapsed = app.status === "assessed" && app.assessment && parseISO(app.assessment.expiresAt) < today;
 
   const step = (() => {
     switch (app.status) {
       case "received":
         return can(me, "app.assess")
-          ? { title: "Desk check", body: "Confirm the documents are complete before assessment.", actions: [<Button key="o" variant="primary" onClick={() => transition(app.id, "okayed", "Documents complete")}>Mark as okayed</Button>, <Button key="p" onClick={() => setNoteFor("pended")}>Pend</Button>] }
+          ? {
+              title: "Desk check",
+              body: missing.length ? `${missing.length} required document${missing.length === 1 ? " is" : "s are"} missing or rejected. Pend the application, or upload them below.` : "All required documents are on file. Confirm they are in order before assessment.",
+              actions: [<Button key="o" variant="primary" disabled={missing.length > 0} onClick={() => transition(app.id, "okayed", "Documents complete")}>Mark as okayed</Button>, <Button key="p" onClick={() => setNoteFor("pended")}>Pend</Button>],
+            }
           : { title: "Awaiting desk check", body: "A planning officer will review documents." };
       case "okayed":
         return can(me, "app.assess")

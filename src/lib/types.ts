@@ -108,6 +108,24 @@ export interface Application {
   approvedAt?: ISODate;
   officerId: ID;
   remarks?: string;
+  /** Submitted documents (metadata only — files live in document storage). Absent on seeded records; see lib/documents. */
+  documents?: AppDocument[];
+}
+
+export type DocStatus = "pending" | "verified" | "rejected";
+export interface AppDocument {
+  id: ID;
+  type: string; // DOC_TYPES id, or "other"
+  label: string;
+  fileName: string;
+  size: number; // bytes
+  mime: string;
+  uploadedAt: ISODate;
+  uploadedBy: ID;
+  status: DocStatus;
+  reviewedBy?: ID;
+  reviewedAt?: ISODate;
+  note?: string;
 }
 
 export type NoticeType =
@@ -154,6 +172,7 @@ export interface EnforcementCase {
   sanctions: Sanction[];
   outcome: "open" | "complied" | "regularised" | "sanctioned" | "revoked";
   officerId: ID;
+  documents?: AppDocument[]; // optional attachments (photos, reports)
 }
 
 export interface Petition {
@@ -170,6 +189,7 @@ export interface Petition {
   resolution?: string;
   treatedAt?: ISODate;
   fee?: number;
+  documents?: AppDocument[]; // optional attachments (letters, plans, photos)
 }
 
 export interface Assignment {

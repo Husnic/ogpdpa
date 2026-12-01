@@ -4,9 +4,11 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { AttachmentsCard } from "@/components/documents";
 import { Forbidden } from "@/components/guard";
 import { Badge, Button, Card, CardHeader, Empty, Field, KeyValue, PageHeader, Select, Textarea } from "@/components/ui";
 import { PETITION_STATUS } from "@/lib/catalog";
+import { attachmentsOf } from "@/lib/documents";
 import { fdate, naira } from "@/lib/format";
 import { can, isHQ } from "@/lib/rbac";
 import { useMe, useStaffMap, useStore, useZoneMap } from "@/lib/store";
@@ -20,6 +22,8 @@ export default function PetitionDetail() {
   const staff = useStaffMap();
   const zones = useZoneMap();
   const [resolution, setResolution] = useState("");
+  const attach = useStore((s) => s.addAttachments);
+  const detach = useStore((s) => s.removeAttachment);
 
   if (!p) return <Empty title="Petition not found" />;
   if (!isHQ(me) && p.zoneId !== me.zoneId) return <Forbidden what="petitions outside your zone" />;
@@ -71,6 +75,14 @@ export default function PetitionDetail() {
               </Card>
             )
           )}
+          <AttachmentsCard
+            docs={attachmentsOf(p)}
+            sub="petition letter, plans, photos"
+            context={{ title: p.petitioner, sub: `${p.petitionNo} · ${p.subject}` }}
+            canEdit={(can(me, "pet.create") || can(me, "pet.treat")) && p.status !== "treated"}
+            onAdd={(d) => attach("petition", p.id, d)}
+            onRemove={(d) => detach("petition", p.id, d)}
+          />
         </div>
         <Card className="px-5 pt-4 pb-2 xl:col-span-4">
           <KeyValue

@@ -5,10 +5,12 @@ import { MiniStat } from "@/components/widgets";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { parseISO, startOfMonth } from "date-fns";
+import { AttachmentPicker, fileToDoc } from "@/components/documents";
 import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Select, Table, Tabs, Td, Textarea, Th } from "@/components/ui";
 import { OUTCOME_TONE, USE_GROUPS, noticeLabel, sanctionLabel } from "@/lib/catalog";
 import { fdate } from "@/lib/format";
 import { useScope } from "@/lib/hooks";
+import { MAX_BYTES } from "@/lib/documents";
 import { can, isHQ } from "@/lib/rbac";
 import { useMe, useStore, useToday, useZoneMap } from "@/lib/store";
 import type { EnforcementCase } from "@/lib/types";
@@ -135,6 +137,8 @@ function NewCase({ open, onClose }: { open: boolean; onClose: () => void }) {
   const serve = useStore((s) => s.serveNotice);
   const router = useRouter();
   const [f, setF] = useState({ owner: "", location: "", description: "", useGroup: "residential", stage: "foundation" as EnforcementCase["stage"], zoneId: me.zoneId ?? zones[0]?.id, serve: true });
+  const [files, setFiles] = useState<File[]>([]);
+  const tooBig = files.some((x) => x.size > MAX_BYTES);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   return (
     <Modal open={open} onClose={onClose} title="Report a contravention" wide>
@@ -157,6 +161,9 @@ function NewCase({ open, onClose }: { open: boolean; onClose: () => void }) {
         <Field label="Description of contravention" className="sm:col-span-2">
           <Textarea value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="e.g. Building on drainage setback without approved plan" />
         </Field>
+        <div className="sm:col-span-2">
+          <AttachmentPicker files={files} onChange={setFiles} hint="Site photos, inspection report" />
+        </div>
         <label className="flex items-center gap-2.5 text-[13.5px] text-ink-2 sm:col-span-2">
           <input type="checkbox" className="size-4 accent-[var(--brand)]" checked={f.serve} onChange={(e) => set("serve", e.target.checked)} />
           Serve Notice of Contravention now
@@ -168,9 +175,10 @@ function NewCase({ open, onClose }: { open: boolean; onClose: () => void }) {
         </Button>
         <Button
           variant="primary"
-          disabled={!f.owner.trim() || !f.location.trim() || !f.description.trim()}
+          disabled={!f.owner.trim() || !f.location.trim() || !f.description.trim() || tooBig}
           onClick={() => {
-            const id = create({ zoneId: f.zoneId!, owner: f.owner, location: f.location, description: f.description, useGroup: f.useGroup, stage: f.stage });
+            const id = create({ zoneId: f.zoneId!, owner: f.owner, location: f.location, description: f.description, useGroup: f.useGroup, stage: f.stage, documents: files.map((x) => fileToDoc(x, "other")) });
+            setFiles([]);
             if (f.serve) serve(id, "contravention");
             onClose();
             router.push(`/enforcement/${id}`);

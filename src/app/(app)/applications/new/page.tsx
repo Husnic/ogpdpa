@@ -2,14 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { DropZone, FileList, FileRow, fileToDoc } from "@/components/documents";
 import { Forbidden } from "@/components/guard";
 import { Button, Card, Field, Input, PageHeader, Select, Textarea } from "@/components/ui";
 import { USE_GROUPS, findUseGroup } from "@/lib/catalog";
+import { MAX_BYTES, requiredTypes } from "@/lib/documents";
 import { can, isHQ } from "@/lib/rbac";
 import { useMe, useStore } from "@/lib/store";
 import type { AppKind, DevStatus } from "@/lib/types";
-
-const DOCS = ["Application form", "Survey plan", "Evidence of title", "Architectural drawings", "Structural drawings (≥ 2 floors)", "Tax clearance", "EIA (special uses)"];
 
 export default function NewApplication() {
   const me = useMe()!;
@@ -32,23 +32,29 @@ export default function NewApplication() {
     remarks: "",
     officerId: "",
   });
-  const [docs, setDocs] = useState<string[]>([]);
+  const [files, setFiles] = useState<Record<string, File | undefined>>({});
+  const [extra, setExtra] = useState<File[]>([]);
   const [err, setErr] = useState("");
   if (!can(me, "app.create")) return <Forbidden what="application intake" />;
   const g = findUseGroup(f.useGroup);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
+  const needed = requiredTypes({ floors: Number(f.floors) || 1, useGroup: f.useGroup, kind: f.kind });
+  const missingDocs = needed.filter((t) => !files[t.id]);
   const officers = staff.filter((s) => s.zoneId === f.zoneId && s.role === "PLANNING_OFFICER" && s.status === "active");
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!f.applicant.trim() || !f.location.trim() || !f.phone.trim()) return setErr("Applicant name, phone and site location are required.");
     if (g.types.length && !f.useType) return setErr("Choose a sub-type for this use.");
+    const picked = [...needed.flatMap((t) => (files[t.id] ? [{ file: files[t.id]!, type: t.id }] : [])), ...extra.map((file) => ({ file, type: "other" }))];
+    if (picked.some((p) => p.file.size > MAX_BYTES)) return setErr("One or more files are too large. Remove them or upload a smaller copy.");
     const id = create({
       ...f,
       useType: g.types.length ? f.useType : "",
       floors: Number(f.floors) || 1,
       officerId: f.officerId || officers[0]?.id || me.id,
-      remarks: [f.remarks, docs.length ? `Documents: ${docs.join(", ")}` : ""].filter(Boolean).join(" · "),
+      remarks: f.remarks,
+      documents: picked.map((p) => fileToDoc(p.file, p.type)),
     });
     router.push(`/applications/${id}`);
   };
@@ -100,14 +106,37 @@ export default function NewApplication() {
               <Select value={f.officerId} onChange={(e) => set("officerId", e.target.value)} options={[{ value: "", label: "Auto-assign" }, ...officers.map((o) => ({ value: o.id, label: `${o.title} ${o.firstName} ${o.lastName} (${o.post})` }))]} />
             </Field>
           </Section>
-          <Section title="Documents received">
-            <div className="grid gap-2 sm:col-span-2 sm:grid-cols-2">
-              {DOCS.map((d) => (
-                <label key={d} className="flex items-center gap-2 text-[13px] text-ink-2">
-                  <input type="checkbox" className="accent-[var(--brand)]" checked={docs.includes(d)} onChange={(e) => setDocs((x) => (e.target.checked ? [...x, d] : x.filter((y) => y !== d)))} />
-                  {d}
-                </label>
-              ))}
+          <Section title="Documents">
+            <div className="sm:col-span-2">
+              <div className="mb-2 flex items-baseline justify-between gap-3">
+                <span className="text-[12.5px] font-semibold">Required documents</span>
+                <span className={missingDocs.length ? "text-[12px] text-warn" : "text-[12px] text-good"}>{needed.length - missingDocs.length} of {needed.length} attached</span>
+              </div>
+              <ul className="divide-y divide-line rounded-2xl border border-line">
+                {needed.map((t) => (
+                  <li key={t.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-semibold">{t.label}</div>
+                      <div className="text-[11.5px] text-ink-3">{t.hint}</div>
+                    </div>
+                    {files[t.id] ? (
+                      <ul className="w-full sm:w-64">
+                        <FileRow file={files[t.id]!} onRemove={() => setFiles((x) => ({ ...x, [t.id]: undefined }))} />
+                      </ul>
+                    ) : (
+                      <div className="w-full sm:w-36">
+                        <DropZone compact onFiles={(fs) => setFiles((x) => ({ ...x, [t.id]: fs[0] }))} />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {missingDocs.length > 0 && <p className="mt-2 text-[12px] text-ink-3">You can register the intake without every document, but the desk check can’t be completed until they are uploaded.</p>}
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <span className="text-[12.5px] font-semibold">Supporting documents (optional)</span>
+              <DropZone multiple onFiles={(fs) => setExtra((x) => [...x, ...fs])} />
+              <FileList files={extra} onRemove={(i) => setExtra((x) => x.filter((_, j) => j !== i))} />
             </div>
             <Field label="Remarks" className="sm:col-span-2">
               <Textarea value={f.remarks} onChange={(e) => set("remarks", e.target.value)} />

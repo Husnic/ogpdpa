@@ -5,9 +5,11 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { parseISO } from "date-fns";
+import { AttachmentsCard } from "@/components/documents";
 import { Forbidden } from "@/components/guard";
 import { Badge, Button, Card, CardHeader, Empty, Field, Input, KeyValue, Modal, PageHeader, Select, Textarea } from "@/components/ui";
 import { NOTICE_TYPES, OUTCOME_TONE, SANCTION_TYPES, sanctionLabel, labelOfUse } from "@/lib/catalog";
+import { attachmentsOf } from "@/lib/documents";
 import { cx, fdate, fdt } from "@/lib/format";
 import { can, isHQ } from "@/lib/rbac";
 import { nextEscalation, useMe, useStaffMap, useStore, useToday, useZoneMap } from "@/lib/store";
@@ -25,6 +27,8 @@ export default function CaseDetail() {
   const outcome = useStore((s) => s.setCaseOutcome);
   const [serveType, setServeType] = useState<NoticeType | "">("");
   const [sanctionOpen, setSanctionOpen] = useState(false);
+  const attach = useStore((s) => s.addAttachments);
+  const detach = useStore((s) => s.removeAttachment);
 
   if (!c) return <Empty title="Case not found" />;
   if (!isHQ(me) && c.zoneId !== me.zoneId) return <Forbidden what="cases outside your zone" />;
@@ -121,6 +125,15 @@ export default function CaseDetail() {
               ))}
             </ol>
           </Card>
+          <AttachmentsCard
+            docs={attachmentsOf(c)}
+            title="Evidence & attachments"
+            sub="site photos, inspection reports"
+            context={{ title: c.owner, sub: `${c.caseNo} · ${c.location}` }}
+            canEdit={editable}
+            onAdd={(d) => attach("case", c.id, d)}
+            onRemove={(d) => detach("case", c.id, d)}
+          />
         </div>
         <div className="space-y-5 xl:col-span-4">
           <Card className="px-5 pt-4 pb-2">

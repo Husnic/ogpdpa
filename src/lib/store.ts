@@ -6,13 +6,16 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { ESCALATION, NOTICE_TYPES } from "./catalog";
+import { attachmentsOf, documentsOf } from "./documents";
 import { DEFAULT_SETTINGS, lineTotal, makeApprovalNo, makeRegNo } from "./fees";
 import { generateSeed, type SeedData } from "./seed";
 import type {
+  AppDocument,
   AppStatus,
   Application,
   Assignment,
   AuditEntry,
+  DocStatus,
   EnforcementCase,
   FeeLine,
   NoticeType,
@@ -69,19 +72,23 @@ interface Actions {
   setToday(iso: string | null): void;
   setActing(staffId: string, on: boolean): void;
 
-  createApplication(a: Omit<Application, "id" | "status" | "history" | "receivedAt" | "officerId"> & { officerId?: string }): string;
+  createApplication(a: Omit<Application, "id" | "status" | "history" | "receivedAt" | "officerId" | "documents"> & { officerId?: string; documents?: NewDoc[] }): string;
   transition(id: string, status: AppStatus, note?: string): void;
   assess(id: string, lines: FeeLine[]): void;
   recordPayment(id: string, channel: Payment["channel"]): void;
   approve(id: string, note?: string): void;
+  addDocuments(id: string, docs: NewDoc[]): void;
+  reviewDocument(id: string, docId: string, status: DocStatus, note?: string): void;
 
-  createCase(c: Pick<EnforcementCase, "zoneId" | "owner" | "location" | "description" | "useGroup" | "stage">): string;
+  createCase(c: Pick<EnforcementCase, "zoneId" | "owner" | "location" | "description" | "useGroup" | "stage"> & { documents?: NewDoc[] }): string;
   serveNotice(caseId: string, type: NoticeType): void;
   setNoticeComplied(caseId: string, noticeId: string, complied: boolean): void;
   recordSanction(caseId: string, type: SanctionType, note?: string, fee?: number): void;
   setCaseOutcome(caseId: string, outcome: EnforcementCase["outcome"]): void;
 
-  createPetition(p: Pick<Petition, "zoneId" | "petitioner" | "against" | "subject" | "location" | "fee">): string;
+  createPetition(p: Pick<Petition, "zoneId" | "petitioner" | "against" | "subject" | "location" | "fee"> & { documents?: NewDoc[] }): string;
+  addAttachments(entity: "case" | "petition", id: string, docs: NewDoc[]): void;
+  removeAttachment(entity: "case" | "petition", id: string, docId: string): void;
   updatePetition(id: string, patch: Partial<Petition>): void;
 
   createAssignment(a: Omit<Assignment, "id" | "createdAt" | "status" | "assignedBy">): void;
@@ -118,6 +125,8 @@ const empty: State = {
 
 let n = Date.now() % 100000;
 const uid = (p: string) => `${p}x${(n++).toString(36)}`;
+
+type NewDoc = Omit<AppDocument, "uploadedAt" | "uploadedBy" | "status">;
 
 export const useStore = create<Store>()(
   persist(
@@ -182,14 +191,40 @@ export const useStore = create<Store>()(
           const id = uid("a");
           const at = stamp();
           const by = get().userId!;
-          const app: Application = { ...a, id, status: "received", history: [{ status: "received", at, by }], receivedAt: at, officerId: a.officerId ?? by };
+          const documents = (a.documents ?? []).map((d) => ({ ...d, uploadedAt: at, uploadedBy: by, status: "pending" as const }));
+          const app: Application = { ...a, id, documents, status: "received", history: [{ status: "received", at, by }], receivedAt: at, officerId: a.officerId ?? by };
           set((s) => ({ applications: [app, ...s.applications], audit: [log("registered intake", "application", id, a.zoneId, a.applicant), ...s.audit] }));
           return id;
         },
+        addDocuments: (id, docs) =>
+          patchApp(
+            id,
+            (a) => {
+              const at = stamp();
+              const by = get().userId!;
+              const added = docs.map((d) => ({ ...d, uploadedAt: at, uploadedBy: by, status: "pending" as const }));
+              // a new upload of the same required type replaces a rejected one
+              const kept = documentsOf(a).filter((x) => !(x.status === "rejected" && added.some((n) => n.type !== "other" && n.type === x.type)));
+              return { ...a, documents: [...kept, ...added] };
+            },
+            (a) => log(`uploaded ${docs.length} document${docs.length === 1 ? "" : "s"}`, "application", id, a.zoneId, docs.map((d) => d.label).join(", ")),
+          ),
+        reviewDocument: (id, docId, status, note) =>
+          patchApp(
+            id,
+            (a) => ({ ...a, documents: documentsOf(a).map((d) => (d.id === docId ? { ...d, status, note, reviewedBy: get().userId!, reviewedAt: stamp() } : d)) }),
+            (a) => log(`document ${status}`, "application", id, a.zoneId, documentsOf(a).find((d) => d.id === docId)?.label),
+          ),
         transition: (id, status, note) =>
           patchApp(
             id,
-            (a) => ({ ...a, status, history: [...a.history, { status, at: stamp(), by: get().userId!, note }] }),
+            (a) => {
+              const at = stamp();
+              const by = get().userId!;
+              // passing the desk check verifies any documents still awaiting a check
+              const documents = status === "okayed" ? documentsOf(a).map((d) => (d.status === "pending" ? { ...d, status: "verified" as const, reviewedBy: by, reviewedAt: at } : d)) : a.documents;
+              return { ...a, status, documents, history: [...a.history, { status, at, by, note }] };
+            },
             (a) => log(`status → ${status}`, "application", id, a.zoneId, a.regNo ?? a.applicant),
           ),
         assess: (id, lines) => {
@@ -248,7 +283,8 @@ export const useStore = create<Store>()(
           const id = uid("e");
           const z = get().zones.find((x) => x.id === c.zoneId)!;
           const count = get().cases.filter((x) => x.zoneId === c.zoneId).length + 1;
-          const ec: EnforcementCase = { ...c, id, caseNo: `${z.code}/ENF/${String(count).padStart(3, "0")}`, openedAt: stamp(), notices: [], sanctions: [], outcome: "open", officerId: get().userId! };
+          const docs = { documents: (c.documents ?? []).map((d) => ({ ...d, uploadedAt: stamp(), uploadedBy: get().userId!, status: "verified" as const })) };
+          const ec: EnforcementCase = { ...c, ...docs, id, caseNo: `${z.code}/ENF/${String(count).padStart(3, "0")}`, openedAt: stamp(), notices: [], sanctions: [], outcome: "open", officerId: get().userId! };
           set((s) => ({ cases: [ec, ...s.cases], audit: [log("opened enforcement case", "case", id, c.zoneId, ec.caseNo), ...s.audit] }));
           return id;
         },
@@ -280,12 +316,35 @@ export const useStore = create<Store>()(
           const z = get().zones.find((x) => x.id === p.zoneId)!;
           const count = get().petitions.filter((x) => x.zoneId === p.zoneId).length + 1;
           const at = stamp();
-          const pet: Petition = { ...p, id, petitionNo: `${z.code}/PET/${String(count).padStart(3, "0")}`, receivedAt: at, status: "registered" };
+          const docs = { documents: (p.documents ?? []).map((d) => ({ ...d, uploadedAt: at, uploadedBy: get().userId!, status: "verified" as const })) };
+          const pet: Petition = { ...p, ...docs, id, petitionNo: `${z.code}/PET/${String(count).padStart(3, "0")}`, receivedAt: at, status: "registered" };
           const payments = p.fee
             ? [{ id: uid("p"), zoneId: p.zoneId, source: "petition" as const, refId: id, lines: [{ head: "petition" as const, amount: p.fee }], amount: p.fee, paidAt: at, receiptNo: `RCT-${z.code}-${Math.floor(Math.random() * 90000 + 10000)}`, channel: "bank" as const, by: get().userId! }, ...get().payments]
             : get().payments;
           set((s) => ({ petitions: [pet, ...s.petitions], payments, audit: [log("petition registered", "petition", id, p.zoneId, pet.petitionNo), ...s.audit] }));
           return id;
+        },
+        addAttachments: (entity, id, docs) => {
+          const at = stamp();
+          const by = get().userId!;
+          const added = docs.map((d) => ({ ...d, uploadedAt: at, uploadedBy: by, status: "verified" as const }));
+          const action = `attached ${docs.length} file${docs.length === 1 ? "" : "s"}`;
+          if (entity === "case") patchCase(id, (c) => ({ ...c, documents: [...attachmentsOf(c), ...added] }), action);
+          else
+            set((s) => {
+              const p = s.petitions.find((x) => x.id === id);
+              if (!p) return {};
+              return { petitions: s.petitions.map((x) => (x.id === id ? { ...x, documents: [...attachmentsOf(x), ...added] } : x)), audit: [log(action, "petition", id, p.zoneId, p.petitionNo), ...s.audit] };
+            });
+        },
+        removeAttachment: (entity, id, docId) => {
+          if (entity === "case") patchCase(id, (c) => ({ ...c, documents: attachmentsOf(c).filter((d) => d.id !== docId) }), "removed attachment");
+          else
+            set((s) => {
+              const p = s.petitions.find((x) => x.id === id);
+              if (!p) return {};
+              return { petitions: s.petitions.map((x) => (x.id === id ? { ...x, documents: attachmentsOf(x).filter((d) => d.id !== docId) } : x)), audit: [log("removed attachment", "petition", id, p.zoneId, p.petitionNo), ...s.audit] };
+            });
         },
         updatePetition: (id, patch) =>
           set((s) => {
